@@ -6,7 +6,7 @@
 
 **Offline · Explainable · Conservative · Native (Rust + Slint)**
 
-[![Version](https://img.shields.io/badge/version-1.0.3-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.1.0-blue)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2B%20x64-0078D6)]()
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://img.shields.io/badge/tests-128%20passing-brightgreen)](TESTING.md)
@@ -24,9 +24,15 @@ Every file and folder is classified **offline** with visible evidence, scored by
 
 ## Screenshots
 
-| Overview | Explorer | Treemap |
-|---|---|---|
-| ![Overview](docs/screenshots/ui-overview.png) | ![Explorer](docs/screenshots/ui-explorer.png) | ![Treemap](docs/screenshots/ui-treemap.png) |
+| Overview | Browse — folders, files and treemap together |
+|---|---|
+| ![Overview](docs/screenshots/ui-overview.png) | ![Browse](docs/screenshots/ui-browse.png) |
+
+The Browse workspace combines the folder tree, the sortable file table and a WizTree-style treemap in a single page. Clicking a treemap block highlights the matching file or folder in the table above, scrolls it into view and shows its full location.
+
+| Browse — treemap selection linked to the table | Browse — largest files across the scan |
+|---|---|
+| ![Linked selection](docs/screenshots/ui-browse-selected.png) | ![Largest files](docs/screenshots/ui-browse-largest.png) |
 
 *Scanned tree: 20,000 files across 200 folders in **24 ms** (warm). See [PERFORMANCE.md](PERFORMANCE.md) for full measurements.*
 
@@ -40,9 +46,9 @@ Requirements: **Windows 10 or later, x64.** The C runtime is linked statically �
 
 **See your disk**
 - **Overview** — totals, allocated size, file/folder counts, errors, elapsed time, volume usage, largest file & folder, category share, top-level folders.
-- **Explorer** — tree + details with sorting, inline actions, context menu (open, reveal, properties, copy/cut/paste, rename, Recycle Bin, permanent delete).
-- **Treemap** — interactive squarified layout with breadcrumbs, zoom, and selection synced with the tree.
-- **Largest files** & **File types** — the usual suspects, one click away.
+- **Browse** — one workspace for the whole disk: folder tree, sortable file table with inline actions and context menu (open, reveal, properties, copy/cut/paste, rename, Recycle Bin, permanent delete), and an interactive treemap underneath. Drag the divider to resize either half. Switch the table between **Folder contents** and **Largest files**; both stay linked to the same treemap.
+- **Linked selection** — click any treemap block and the matching row is highlighted and scrolled into view above, with its exact path, size and risk in the selection strip. **Show in folder** jumps to the containing folder; double-click a block to open a folder or launch a file.
+- **File types** — categories and extensions, one click away.
 
 **Understand it**
 - **Explainable classification** — every item gets a category with a confidence score and *evidence* ("location matches a per-user temporary directory…"). Unknown stays Unknown.

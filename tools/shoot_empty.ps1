@@ -12,8 +12,14 @@ using System.Runtime.InteropServices;
 public class ShotEmpty {
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X, Y; }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT pt);
 }
 "@
 
@@ -38,6 +44,20 @@ while ($sw.Elapsed.TotalSeconds -lt 25) {
 }
 if ($hwnd -eq [IntPtr]::Zero) { throw 'no main window' }
 Start-Sleep -Seconds 3
+
+# Select Overview so the capture shows the default page, not whichever page
+# the last session ended on.
+[ShotEmpty]::SetForegroundWindow($hwnd) | Out-Null
+Start-Sleep -Milliseconds 200
+$pt = New-Object ShotEmpty+POINT
+$pt.X = 100; $pt.Y = 117
+[ShotEmpty]::ClientToScreen($hwnd, [ref]$pt) | Out-Null
+[ShotEmpty]::SetCursorPos($pt.X, $pt.Y) | Out-Null
+Start-Sleep -Milliseconds 150
+[ShotEmpty]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 60
+[ShotEmpty]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 500
 
 $r = New-Object ShotEmpty+RECT
 [ShotEmpty]::GetWindowRect($hwnd, [ref]$r) | Out-Null

@@ -1,11 +1,11 @@
 import { Theme } from "theme.slint";
 import {
     DriveOption, TreeRow, ItemRow, CategoryRow, TopRow, ExtensionRow, TreemapCell,
-    CrumbRow, GroupRow, PlanRow, DuplicateRow, HistoryRow, ContextAction, EvidenceRow,
+    CrumbRow, LegendRow, GroupRow, PlanRow, DuplicateRow, HistoryRow, ContextAction, EvidenceRow,
 } from "structs.slint";
 import {
     ActionButton, SmallButton, NavItem, StatCard, SectionTitle, BarRow, EmptyState,
-    ToggleRow, FolderPath, PathInput,
+    ToggleRow, FolderPath, PathInput, SegmentedTab,
 } from "components.slint";
 import { ItemTable, TreePanel } from "tables.slint";
 import { CheckBox, ComboBox, LineEdit, ListView, ScrollView, Spinner, TextEdit, Palette } from "std-widgets.slint";
@@ -14,7 +14,9 @@ export component AppWindow inherits Window {
     title: "SmartDisk — Disk Space Analyzer";
     preferred-width: 1400px;
     preferred-height: 880px;
-    min-width: 980px;
+    // The merged Browse page needs room for the tree, the table and the
+    // details panel side by side; below this the table header clips.
+    min-width: 1100px;
     min-height: 640px;
     background: Theme.bg;
     default-font-family: "Segoe UI";
@@ -106,7 +108,11 @@ export component AppWindow inherits Window {
     in-out property <[TopRow]> top-level;
     in-out property <string> overview-summary: "";
 
-    // ---------------------------------------------------------------- explorer
+    // ---------------------------------------------------------------- browse
+    // A single workspace combines the folder tree, the file table and the
+    // treemap. Mode 0 shows the contents of the current folder, mode 1 shows
+    // the largest files across the whole scan.
+    in-out property <int> browse-mode: 0;
     in-out property <[TreeRow]> tree-rows;
     in-out property <string> tree-summary: "";
     in-out property <[ItemRow]> items;
@@ -115,10 +121,13 @@ export component AppWindow inherits Window {
     in-out property <string> item-count-text: "";
     in-out property <int> item-sort-column: 2;
     in-out property <bool> item-sort-asc: false;
+    in-out property <int> browse-scroll-target: -1;
+    in-out property <int> browse-scroll-epoch: 0;
 
     // ---------------------------------------------------------------- treemap
     in-out property <[TreemapCell]> treemap-cells;
     in-out property <[CrumbRow]> breadcrumbs;
+    in-out property <[LegendRow]> treemap-legend;
     in-out property <string> treemap-total: "";
     in-out property <string> treemap-info: "";
     in-out property <bool> treemap-empty: true;
@@ -245,6 +254,7 @@ export component AppWindow inherits Window {
     callback pause-requested();
     callback cancel-requested();
     callback nav(int);
+    callback browse-mode-changed(int);
 
     callback tree-select(int, bool);
     callback tree-activate(int);
@@ -295,6 +305,7 @@ export component AppWindow inherits Window {
 
     callback open-selected();
     callback reveal-selected();
+    callback locate-selected();
     callback properties-selected();
     callback copy-selected();
     callback cut-selected();
@@ -486,28 +497,16 @@ export component AppWindow inherits Window {
                             clicked => { root.nav(0); }
                         }
                         NavItem {
-                            label: "Explorer";
-                            glyph: "▣";
+                            label: "Browse";
+                            glyph: "▦";
                             selected: root.page == 1;
                             clicked => { root.nav(1); }
                         }
                         NavItem {
-                            label: "Treemap";
-                            glyph: "▦";
-                            selected: root.page == 2;
-                            clicked => { root.nav(2); }
-                        }
-                        NavItem {
-                            label: "Largest files";
-                            glyph: "▤";
-                            selected: root.page == 3;
-                            clicked => { root.nav(3); }
-                        }
-                        NavItem {
                             label: "File types";
                             glyph: "◧";
-                            selected: root.page == 4;
-                            clicked => { root.nav(4); }
+                            selected: root.page == 2;
+                            clicked => { root.nav(2); }
                         }
 
                         Text {
@@ -523,32 +522,32 @@ export component AppWindow inherits Window {
                         NavItem {
                             label: "Cleanup";
                             glyph: "✦";
-                            selected: root.page == 5;
-                            clicked => { root.nav(5); }
+                            selected: root.page == 3;
+                            clicked => { root.nav(3); }
                         }
                         NavItem {
                             label: "Duplicates";
                             glyph: "⧉";
-                            selected: root.page == 6;
-                            clicked => { root.nav(6); }
+                            selected: root.page == 4;
+                            clicked => { root.nav(4); }
                         }
                         NavItem {
                             label: "Search";
                             glyph: "⌕";
-                            selected: root.page == 7;
-                            clicked => { root.nav(7); }
+                            selected: root.page == 5;
+                            clicked => { root.nav(5); }
                         }
                         NavItem {
                             label: "History";
                             glyph: "◷";
-                            selected: root.page == 8;
-                            clicked => { root.nav(8); }
+                            selected: root.page == 6;
+                            clicked => { root.nav(6); }
                         }
                         NavItem {
                             label: "Settings";
                             glyph: "⚙";
-                            selected: root.page == 9;
-                            clicked => { root.nav(9); }
+                            selected: root.page == 7;
+                            clicked => { root.nav(7); }
                         }
 
                         Rectangle { vertical-stretch: 1; background: transparent; }
@@ -1017,11 +1016,22 @@ export component AppWindow inherits Window {
                                                             color: Theme.text-3;
                                                             overflow: elide;
                                                         }
-                                                        Text {
-                                                            text: root.largest-folder-size;
-                                                            font-size: 13px;
-                                                            font-weight: 600;
-                                                            color: Theme.accent;
+                                                        HorizontalLayout {
+                                                            spacing: 8px;
+                                                            Text {
+                                                                text: root.largest-folder-size;
+                                                                horizontal-stretch: 1;
+                                                                font-size: 13px;
+                                                                font-weight: 600;
+                                                                color: Theme.accent;
+                                                                vertical-alignment: center;
+                                                            }
+                                                            ActionButton {
+                                                                text: "Show";
+                                                                button-width: 64px;
+                                                                active: root.largest-folder-path != "";
+                                                                clicked => { root.overview-open-largest(0, true); }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1030,7 +1040,11 @@ export component AppWindow inherits Window {
                                     }
                                 }
 
-                                // ------------------------------------ page 1: explorer
+                                // ------------------------------------ page 1: browse
+                                // The folder tree, the file table and the treemap
+                                // share one workspace, so a click in any of them
+                                // updates the other two. The divider between the
+                                // table and the treemap can be dragged.
                                 if root.page == 1 && !root.scanning: Rectangle {
                                     width: 100%;
                                     height: 100%;
@@ -1038,19 +1052,22 @@ export component AppWindow inherits Window {
                                     if !root.has-result: EmptyState {
                                         width: 100%;
                                         height: 100%;
-                                        glyph: "▣";
-                                        title: "No scan results yet";
-                                        message: "Start a scan to browse the folder tree and inspect file details.";
-                                        action-text: "Start a scan";
+                                        glyph: "▦";
+                                        title: "Browse your disk";
+                                        message: "Scan a drive or folder to explore its tree, sort every file, and see the same data as a treemap. Clicking a treemap block selects the matching row above.";
+                                        action-text: "Scan selected location";
                                         action => { root.scan-requested(); }
                                     }
 
                                     if root.has-result: VerticalLayout {
-                                        spacing: 10px;
-                                        padding: 0px;
+                                        width: 100%;
+                                        height: 100%;
+                                        spacing: 8px;
 
+                                        // -------- location bar
                                         HorizontalLayout {
-                                            spacing: 8px;
+                                            spacing: 6px;
+                                            height: 34px;
 
                                             SmallButton {
                                                 glyph: "↑";
@@ -1058,30 +1075,68 @@ export component AppWindow inherits Window {
                                                 clicked => { root.go-up(); }
                                             }
 
-                                            Text {
-                                                text: root.explorer-path;
+                                            ScrollView {
                                                 horizontal-stretch: 1;
+                                                height: 34px;
+                                                vertical-scrollbar-policy: always-off;
+                                                horizontal-scrollbar-policy: as-needed;
+
+                                                HorizontalLayout {
+                                                    spacing: 2px;
+                                                    for crumb[i] in root.breadcrumbs: HorizontalLayout {
+                                                        if i > 0: Text {
+                                                            text: "›";
+                                                            width: 14px;
+                                                            font-size: 13px;
+                                                            color: Theme.text-3;
+                                                            horizontal-alignment: center;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        ActionButton {
+                                                            text: crumb.name;
+                                                            button-width: max(56px, min(210px, 24px + 7px * crumb.name.character-count));
+                                                            clicked => { root.crumb-clicked(crumb.id); }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            Text {
+                                                text: root.treemap-total;
                                                 font-size: 13px;
-                                                color: Theme.text-2;
+                                                font-weight: 700;
+                                                color: Theme.text;
                                                 vertical-alignment: center;
-                                                overflow: elide;
                                             }
 
                                             ActionButton {
-                                                text: "Reveal in Explorer";
-                                                button-width: 130px;
+                                                text: "Reveal";
+                                                button-width: 84px;
                                                 active: root.info-visible;
                                                 clicked => { root.reveal-selected(); }
                                             }
                                         }
 
-                                        HorizontalLayout {
-                                            spacing: 10px;
+                                        // -------- workspace
+                                        workarea := Rectangle {
                                             vertical-stretch: 1;
+                                            clip: true;
 
+                                            // Stored as a ratio so resizing the window
+                                            // keeps both halves usable.
+                                            property <float> split: 0.6;
+                                            property <length> divider-height: 10px;
+                                            property <length> usable-height: max(0px, workarea.height - workarea.divider-height);
+                                            property <length> top-height: min(workarea.usable-height, max(180px, workarea.usable-height * workarea.split));
+
+                                            // The two panes are positioned explicitly
+                                            // so the table always fills the remaining
+                                            // width regardless of its content.
                                             TreePanel {
-                                                width: 322px;
-                                                vertical-stretch: 1;
+                                                x: 0px;
+                                                y: 0px;
+                                                width: 264px;
+                                                height: workarea.top-height;
                                                 rows: root.tree-rows;
                                                 summary: root.tree-summary;
                                                 select(id, additive) => { root.tree-select(id, additive); }
@@ -1091,8 +1146,176 @@ export component AppWindow inherits Window {
                                             }
 
                                             Rectangle {
-                                                horizontal-stretch: 1;
-                                                vertical-stretch: 1;
+                                                x: 274px;
+                                                y: 0px;
+                                                width: max(0px, workarea.width - 274px);
+                                                height: workarea.top-height;
+                                                    border-radius: Theme.radius;
+                                                    background: Theme.panel;
+                                                    border-width: 1px;
+                                                    border-color: Theme.border;
+                                                    clip: true;
+
+                                                    VerticalLayout {
+                                                        spacing: 0px;
+
+                                                        // Table header strip: view switch on
+                                                        // the left, context on the right.
+                                                        Rectangle {
+                                                            height: 44px;
+                                                            background: Theme.panel-2;
+
+                                                            HorizontalLayout {
+                                                                padding-left: 12px;
+                                                                padding-right: 8px;
+                                                                spacing: 8px;
+
+                                                                Rectangle {
+                                                                    height: 32px;
+                                                                    border-radius: 7px;
+                                                                    background: Theme.panel-3;
+                                                                    border-width: 1px;
+                                                                    border-color: Theme.border;
+
+                                                                    HorizontalLayout {
+                                                                        padding: 2px;
+                                                                        spacing: 2px;
+                                                                        SegmentedTab {
+                                                                            label: "Folder contents";
+                                                                            tab-width: 122px;
+                                                                            selected: root.browse-mode == 0;
+                                                                            clicked => { root.browse-mode-changed(0); }
+                                                                        }
+                                                                        SegmentedTab {
+                                                                            label: "Largest files";
+                                                                            tab-width: 108px;
+                                                                            selected: root.browse-mode == 1;
+                                                                            clicked => { root.browse-mode-changed(1); }
+                                                                        }
+                                                                    }
+                                                                }
+
+                                                                VerticalLayout {
+                                                                    horizontal-stretch: 1;
+                                                                    alignment: center;
+                                                                    spacing: 0px;
+                                                                    // The tab group needs the room first;
+                                                                    // the elided texts shrink to nothing
+                                                                    // when the table gets narrow.
+                                                                    Text {
+                                                                        text: root.browse-mode == 1 ? "Largest files across this scan" : root.explorer-title;
+                                                                        font-size: 13px;
+                                                                        font-weight: 700;
+                                                                        color: Theme.text;
+                                                                        overflow: elide;
+                                                                        horizontal-alignment: right;
+                                                                    }
+                                                                    Text {
+                                                                        text: root.browse-mode == 1 ? root.largest-summary : root.item-count-text;
+                                                                        font-size: 11px;
+                                                                        color: Theme.text-3;
+                                                                        overflow: elide;
+                                                                        horizontal-alignment: right;
+                                                                    }
+                                                                }
+
+                                                                SmallButton {
+                                                                    glyph: "⧉";
+                                                                    active: root.info-visible;
+                                                                    visible: max(0px, workarea.width - 274px) > 360px;
+                                                                    clicked => { root.copy-selected(); }
+                                                                }
+                                                                SmallButton {
+                                                                    glyph: "✎";
+                                                                    active: root.info-visible;
+                                                                    visible: max(0px, workarea.width - 274px) > 360px;
+                                                                    clicked => { root.rename-selected(); }
+                                                                }
+                                                                SmallButton {
+                                                                    glyph: "⌫";
+                                                                    active: root.info-visible;
+                                                                    visible: max(0px, workarea.width - 274px) > 360px;
+                                                                    clicked => { root.recycle-selected(); }
+                                                                }
+                                                            }
+                                                        }
+
+                                                        Rectangle { height: 1px; background: Theme.border; }
+
+                                                        if root.browse-mode == 0: ItemTable {
+                                                            vertical-stretch: 1;
+                                                            rows: root.items;
+                                                            mode: 0;
+                                                            available-width: max(0px, workarea.width - 274px);
+                                                            sort-column: root.item-sort-column;
+                                                            sort-asc: root.item-sort-asc;
+                                                            empty-text: "This folder is empty.";
+                                                            scroll-target: root.browse-scroll-target;
+                                                            scroll-epoch: root.browse-scroll-epoch;
+                                                            select(id, additive) => { root.item-select(id, additive); }
+                                                            activate(id) => { root.item-activate(id); }
+                                                            context(id, x, y) => { root.item-context(id, x, y); }
+                                                            sort(col) => { root.item-sort(col); }
+                                                        }
+
+                                                        if root.browse-mode == 1: ItemTable {
+                                                            vertical-stretch: 1;
+                                                            rows: root.largest-rows;
+                                                            mode: 1;
+                                                            available-width: max(0px, workarea.width - 274px);
+                                                            sort-column: root.largest-sort-column;
+                                                            sort-asc: root.largest-sort-asc;
+                                                            empty-text: "No files in this scan.";
+                                                            scroll-target: root.browse-scroll-target;
+                                                            scroll-epoch: root.browse-scroll-epoch;
+                                                            select(id, additive) => { root.item-select(id, additive); }
+                                                            activate(id) => { root.item-activate(id); }
+                                                            context(id, x, y) => { root.item-context(id, x, y); }
+                                                            sort(col) => { root.largest-sort(col); }
+                                                        }
+                                                    }
+                                                }
+
+                                            // -------- draggable divider
+                                            // Drag maps the pointer position directly onto
+                                            // the split ratio, so a press anywhere on the
+                                            // handle starts a drag from the current ratio.
+                                            // Double-click restores the default 60/40 split.
+                                            Rectangle {
+                                                y: workarea.top-height;
+                                                width: 100%;
+                                                height: workarea.divider-height;
+                                                background: transparent;
+                                                z: 30;
+
+                                                Rectangle {
+                                                    y: 4px;
+                                                    width: 100%;
+                                                    height: 3px;
+                                                    border-radius: 1.5px;
+                                                    background: divider-ta.has-hover || divider-ta.pressed ? Theme.accent : Theme.border;
+                                                }
+
+                                                divider-ta := TouchArea {
+                                                    mouse-cursor: ns-resize;
+                                                    moved => {
+                                                        if (divider-ta.pressed && workarea.usable-height > 0px) {
+                                                            workarea.split = min(0.85, max(0.18,
+                                                                (divider-ta.absolute-position.y + divider-ta.mouse-y - workarea.absolute-position.y)
+                                                                / workarea.usable-height));
+                                                        }
+                                                    }
+                                                    double-clicked => {
+                                                        workarea.split = 0.6;
+                                                    }
+                                                }
+                                            }
+
+                                            // -------- treemap
+                                            Rectangle {
+                                                y: workarea.top-height + workarea.divider-height;
+                                                width: 100%;
+                                                height: max(0px, workarea.usable-height - workarea.top-height);
                                                 border-radius: Theme.radius;
                                                 background: Theme.panel;
                                                 border-width: 1px;
@@ -1103,7 +1326,7 @@ export component AppWindow inherits Window {
                                                     spacing: 0px;
 
                                                     Rectangle {
-                                                        height: 46px;
+                                                        height: 34px;
                                                         background: Theme.panel-2;
 
                                                         HorizontalLayout {
@@ -1111,259 +1334,204 @@ export component AppWindow inherits Window {
                                                             padding-right: 12px;
                                                             spacing: 8px;
 
-                                                            VerticalLayout {
-                                                                vertical-stretch: 1;
-                                                                alignment: center;
-                                                                spacing: 1px;
-                                                                Text {
-                                                                    text: root.explorer-title;
-                                                                    font-size: 14px;
-                                                                    font-weight: 700;
-                                                                    color: Theme.text;
-                                                                    overflow: elide;
+                                                            Text {
+                                                                text: root.browse-mode == 1 ? "Treemap · largest files" : "Treemap · " + root.explorer-title;
+                                                                font-size: 12px;
+                                                                font-weight: 700;
+                                                                color: Theme.text-2;
+                                                                vertical-alignment: center;
+                                                                overflow: elide;
+                                                                horizontal-stretch: 1;
+                                                            }
+
+                                                            for legend in root.treemap-legend: HorizontalLayout {
+                                                                height: 16px;
+                                                                spacing: 4px;
+                                                                Rectangle {
+                                                                    width: 8px;
+                                                                    height: 8px;
+                                                                    border-radius: 2px;
+                                                                    background: legend.color;
                                                                 }
                                                                 Text {
-                                                                    text: root.item-count-text;
-                                                                    font-size: 12px;
+                                                                    text: legend.name;
+                                                                    font-size: 11px;
                                                                     color: Theme.text-3;
-                                                                    overflow: elide;
+                                                                    vertical-alignment: center;
                                                                 }
                                                             }
 
-                                                            SmallButton {
-                                                                glyph: "⧉";
-                                                                active: root.info-visible;
-                                                                clicked => { root.copy-selected(); }
-                                                            }
-                                                            SmallButton {
-                                                                glyph: "✎";
-                                                                active: root.info-visible;
-                                                                clicked => { root.rename-selected(); }
-                                                            }
-                                                            SmallButton {
-                                                                glyph: "⌫";
-                                                                active: root.info-visible;
-                                                                clicked => { root.recycle-selected(); }
+                                                            Text {
+                                                                text: root.treemap-total;
+                                                                width: 104px;
+                                                                font-size: 12px;
+                                                                font-weight: 700;
+                                                                color: Theme.text-2;
+                                                                horizontal-alignment: right;
+                                                                vertical-alignment: center;
                                                             }
                                                         }
                                                     }
 
                                                     Rectangle { height: 1px; background: Theme.border; }
 
-                                                    ItemTable {
+                                                    treemap-canvas := Rectangle {
                                                         vertical-stretch: 1;
-                                                        rows: root.items;
-                                                        compact: true;
-                                                        sort-column: root.item-sort-column;
-                                                        sort-asc: root.item-sort-asc;
-                                                        empty-text: "This folder is empty.";
-                                                        select(id, additive) => { root.item-select(id, additive); }
-                                                        activate(id) => { root.item-activate(id); }
-                                                        context(id, x, y) => { root.item-context(id, x, y); }
-                                                        sort(col) => { root.item-sort(col); }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                                        width: 100%;
+                                                        background: Theme.panel-2;
 
-                                // ------------------------------------ page 2: treemap
-                                if root.page == 2 && !root.scanning: Rectangle {
-                                    width: 100%;
-                                    height: 100%;
+                                                        if root.treemap-empty: Text {
+                                                            text: root.browse-mode == 1 ? "No files with a measurable size in this scan." : "There are no items with a size to display here.";
+                                                            font-size: 13px;
+                                                            color: Theme.text-3;
+                                                            horizontal-alignment: center;
+                                                            vertical-alignment: center;
+                                                            width: 100%;
+                                                            height: 100%;
+                                                        }
 
-                                    if !root.has-result: EmptyState {
-                                        width: 100%;
-                                        height: 100%;
-                                        glyph: "▦";
-                                        title: "Treemap needs a scan";
-                                        message: "The treemap shows relative sizes of the items in a folder. Double-click a folder cell to zoom in, or use the breadcrumb to go back.";
-                                        action-text: "Start a scan";
-                                        action => { root.scan-requested(); }
-                                    }
+                                                        for cell in root.treemap-cells: Rectangle {
+                                                            x: cell.x * treemap-canvas.width;
+                                                            y: cell.y * treemap-canvas.height;
+                                                            width: max(0px, cell.w * treemap-canvas.width - 1px);
+                                                            height: max(0px, cell.h * treemap-canvas.height - 1px);
+                                                            background: cell.color;
+                                                            border-radius: 3px;
+                                                            border-width: cell.selected ? 2px : 1px;
+                                                            border-color: cell.selected ? #ffffff : Theme.panel-2;
+                                                            clip: true;
 
-                                    if root.has-result: VerticalLayout {
-                                        spacing: 8px;
-
-                                        HorizontalLayout {
-                                            spacing: 6px;
-                                            padding: 0px;
-
-                                            SmallButton {
-                                                glyph: "↑";
-                                                active: root.breadcrumbs.length > 1;
-                                                clicked => { root.go-up(); }
-                                            }
-
-                                            ScrollView {
-                                                horizontal-stretch: 1;
-                                                height: 30px;
-                                                vertical-scrollbar-policy: always-off;
-                                                horizontal-scrollbar-policy: as-needed;
-
-                                                HorizontalLayout {
-                                                    spacing: 4px;
-                                                    for crumb in root.breadcrumbs: ActionButton {
-                                                        text: crumb.name;
-                                                        button-width: 180px;
-                                                        clicked => { root.crumb-clicked(crumb.id); }
-                                                    }
-                                                }
-                                            }
-
-                                            Text {
-                                                text: root.treemap-total;
-                                                width: 120px;
-                                                font-size: 12px;
-                                                font-weight: 600;
-                                                color: Theme.text-2;
-                                                horizontal-alignment: right;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-
-                                        Rectangle {
-                                            vertical-stretch: 1;
-                                            border-radius: Theme.radius;
-                                            background: Theme.panel-2;
-                                            border-width: 1px;
-                                            border-color: Theme.border;
-                                            clip: true;
-
-                                            if root.treemap-empty: Text {
-                                                text: "There are no items with a size to display here.";
-                                                font-size: 13px;
-                                                color: Theme.text-3;
-                                                horizontal-alignment: center;
-                                                vertical-alignment: center;
-                                                width: 100%;
-                                                height: 100%;
-                                            }
-
-                                            treemap-canvas := Rectangle {
-                                                width: 100%;
-                                                height: 100%;
-                                                background: transparent;
-
-                                                for cell in root.treemap-cells: Rectangle {
-                                                    x: cell.x * treemap-canvas.width;
-                                                    y: cell.y * treemap-canvas.height;
-                                                    width: max(0px, cell.w * treemap-canvas.width - 1px);
-                                                    height: max(0px, cell.h * treemap-canvas.height - 1px);
-                                                    background: cell.selected ? cell.color : cell.color;
-                                                    border-radius: 3px;
-                                                    border-width: cell.selected ? 2px : 1px;
-                                                    border-color: cell.selected ? #ffffff : Theme.bg;
-                                                    clip: true;
-
-                                                    Rectangle {
-                                                        x: 0px;
-                                                        y: 0px;
-                                                        width: parent.width;
-                                                        height: parent.height;
-                                                        background: #ffffff;
-                                                        opacity: cell-ta.has-hover ? 0.12 : 0.0;
-                                                    }
-
-                                                    Text {
-                                                        x: 5px;
-                                                        y: 3px;
-                                                        width: parent.width - 10px;
-                                                        height: 16px;
-                                                        text: cell.name;
-                                                        font-size: 12px;
-                                                        font-weight: 600;
-                                                        color: #ffffff;
-                                                        overflow: elide;
-                                                        visible: cell.w * treemap-canvas.width > 74px && cell.h * treemap-canvas.height > 24px;
-                                                    }
-                                                    Text {
-                                                        x: 5px;
-                                                        y: 18px;
-                                                        width: parent.width - 10px;
-                                                        height: 14px;
-                                                        text: cell.size;
-                                                        font-size: 11px;
-                                                        color: #ffffffd0;
-                                                        overflow: elide;
-                                                        visible: cell.w * treemap-canvas.width > 74px && cell.h * treemap-canvas.height > 44px;
-                                                    }
-
-                                                    cell-ta := TouchArea {
-                                                        mouse-cursor: pointer;
-                                                        double-clicked => { root.treemap-activate(cell.id); }
-                                                        pointer-event(ev) => {
-                                                            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
-                                                                root.treemap-select(cell.id, ev.modifiers.control);
-                                                            } else if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) {
-                                                                root.treemap-context(cell.id, (cell-ta.absolute-position.x + cell-ta.mouse-x) / 1px, (cell-ta.absolute-position.y + cell-ta.mouse-y) / 1px);
+                                                            Rectangle {
+                                                                x: 0px;
+                                                                y: 0px;
+                                                                width: parent.width;
+                                                                height: parent.height;
+                                                                background: #ffffff;
+                                                                opacity: cell-ta.has-hover ? 0.16 : 0.0;
                                                             }
+
+                                                            Text {
+                                                                x: 6px;
+                                                                y: 3px;
+                                                                width: parent.width - 12px;
+                                                                height: 16px;
+                                                                text: cell.name;
+                                                                font-size: 12px;
+                                                                font-weight: 600;
+                                                                color: #ffffff;
+                                                                overflow: elide;
+                                                                visible: cell.w * treemap-canvas.width > 74px && cell.h * treemap-canvas.height > 24px;
+                                                            }
+                                                            Text {
+                                                                x: 6px;
+                                                                y: 19px;
+                                                                width: parent.width - 12px;
+                                                                height: 14px;
+                                                                text: cell.size;
+                                                                font-size: 11px;
+                                                                color: #ffffffd0;
+                                                                overflow: elide;
+                                                                visible: cell.w * treemap-canvas.width > 74px && cell.h * treemap-canvas.height > 42px;
+                                                            }
+
+                                                            cell-ta := TouchArea {
+                                                                mouse-cursor: pointer;
+                                                                double-clicked => { root.treemap-activate(cell.id); }
+                                                                pointer-event(ev) => {
+                                                                    if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
+                                                                        root.treemap-select(cell.id, ev.modifiers.control);
+                                                                    } else if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) {
+                                                                        root.treemap-context(cell.id, (cell-ta.absolute-position.x + cell-ta.mouse-x) / 1px, (cell-ta.absolute-position.y + cell-ta.mouse-y) / 1px);
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // Selection strip: shows exactly which
+                                                    // item the highlighted treemap block is.
+                                                    Rectangle {
+                                                        height: 34px;
+                                                        background: Theme.panel;
+
+                                                        if root.info-visible: HorizontalLayout {
+                                                            padding-left: 12px;
+                                                            padding-right: 8px;
+                                                            spacing: 8px;
+
+                                                            Rectangle {
+                                                                width: 8px;
+                                                                height: 8px;
+                                                                border-radius: 2px;
+                                                                background: root.info-category-color;
+                                                            }
+                                                            Text {
+                                                                text: root.info-name;
+                                                                // Leave room for the action button when
+                                                                // the page gets narrow.
+                                                                width: workarea.width > 640px ? 200px : 130px;
+                                                                font-size: 12px;
+                                                                font-weight: 700;
+                                                                color: Theme.text;
+                                                                vertical-alignment: center;
+                                                                overflow: elide;
+                                                            }
+                                                            Text {
+                                                                text: root.info-path;
+                                                                horizontal-stretch: 1;
+                                                                visible: workarea.width > 620px;
+                                                                font-size: 11px;
+                                                                color: Theme.text-3;
+                                                                vertical-alignment: center;
+                                                                overflow: elide;
+                                                            }
+                                                            Text {
+                                                                text: root.info-size;
+                                                                visible: workarea.width > 560px;
+                                                                font-size: 12px;
+                                                                font-weight: 600;
+                                                                color: Theme.text-2;
+                                                                vertical-alignment: center;
+                                                            }
+                                                            Text {
+                                                                text: root.info-risk;
+                                                                visible: workarea.width > 760px;
+                                                                font-size: 11px;
+                                                                font-weight: 600;
+                                                                color: root.info-risk-color;
+                                                                vertical-alignment: center;
+                                                            }
+                                                            ActionButton {
+                                                                text: "Show in folder";
+                                                                button-width: 108px;
+                                                                active: root.info-actions-enabled;
+                                                                clicked => { root.locate-selected(); }
+                                                            }
+                                                            SmallButton {
+                                                                glyph: "×";
+                                                                clicked => { root.escape-pressed(); }
+                                                            }
+                                                        }
+
+                                                        if !root.info-visible: Text {
+                                                            text: root.treemap-info;
+                                                            font-size: 12px;
+                                                            color: Theme.text-3;
+                                                            vertical-alignment: center;
+                                                            x: 12px;
+                                                            width: parent.width - 24px;
+                                                            height: parent.height;
+                                                            overflow: elide;
                                                         }
                                                     }
                                                 }
                                             }
                                         }
-
-                                        Text {
-                                            text: root.treemap-info;
-                                            font-size: 12px;
-                                            color: Theme.text-3;
-                                            wrap: word-wrap;
-                                        }
                                     }
                                 }
 
-                                // ------------------------------------ page 3: largest files
-                                if root.page == 3 && !root.scanning: Rectangle {
-                                    width: 100%;
-                                    height: 100%;
-
-                                    if !root.has-result: EmptyState {
-                                        width: 100%;
-                                        height: 100%;
-                                        glyph: "▼";
-                                        title: "Largest files";
-                                        message: "After a scan, this page lists the biggest files so you can decide what deserves attention.";
-                                        action-text: "Start a scan";
-                                        action => { root.scan-requested(); }
-                                    }
-
-                                    if root.has-result: VerticalLayout {
-                                        VerticalLayout {
-                                            spacing: 2px;
-                                            padding-bottom: 10px;
-                                            Text {
-                                                text: "Largest files";
-                                                font-size: 19px;
-                                                font-weight: 800;
-                                                color: Theme.text;
-                                            }
-                                            Text {
-                                                text: root.largest-summary;
-                                                font-size: 12px;
-                                                color: Theme.text-3;
-                                                wrap: word-wrap;
-                                            }
-                                        }
-
-                                        ItemTable {
-                                            vertical-stretch: 1;
-                                            rows: root.largest-rows;
-                                            compact: false;
-                                            sort-column: root.largest-sort-column;
-                                            sort-asc: root.largest-sort-asc;
-                                            empty-text: "No files in this scan.";
-                                            select(id, additive) => { root.item-select(id, additive); }
-                                            activate(id) => { root.item-activate(id); }
-                                            context(id, x, y) => { root.item-context(id, x, y); }
-                                            sort(col) => { root.largest-sort(col); }
-                                        }
-                                    }
-                                }
-
-                                // ------------------------------------ page 4: file types
-                                if root.page == 4 && !root.scanning: Rectangle {
+                                // ------------------------------------ page 2: file types
+                                if root.page == 2 && !root.scanning: Rectangle {
                                     width: 100%;
                                     height: 100%;
 
@@ -1477,8 +1645,8 @@ padding-bottom: 12px;
                                     }
                                 }
 
-                                // ------------------------------------ page 5: cleanup
-                                if root.page == 5 && !root.scanning: Rectangle {
+                                // ------------------------------------ page 3: cleanup
+                                if root.page == 3 && !root.scanning: Rectangle {
                                     width: 100%;
                                     height: 100%;
 
@@ -1694,8 +1862,8 @@ padding-bottom: 12px;
                                     }
                                 }
 
-                                // ------------------------------------ page 6: duplicates
-                                if root.page == 6 && !root.scanning: Rectangle {
+                                // ------------------------------------ page 4: duplicates
+                                if root.page == 4 && !root.scanning: Rectangle {
                                     width: 100%;
                                     height: 100%;
 
@@ -1925,8 +2093,8 @@ padding-bottom: 12px;
                                     }
                                 }
 
-                                // ------------------------------------ page 7: search
-                                if root.page == 7 && !root.scanning: Rectangle {
+                                // ------------------------------------ page 5: search
+                                if root.page == 5 && !root.scanning: Rectangle {
                                     width: 100%;
                                     height: 100%;
 
@@ -2048,7 +2216,8 @@ padding-bottom: 12px;
                                         ItemTable {
                                             vertical-stretch: 1;
                                             rows: root.search-rows;
-                                            compact: false;
+                                            mode: 0;
+                                            available-width: max(0px, root.width - 262px);
                                             sort-column: root.search-sort-column;
                                             sort-asc: root.search-sort-asc;
                                             empty-text: "No items match the current search and filters.";
@@ -2060,8 +2229,8 @@ padding-bottom: 12px;
                                     }
                                 }
 
-                                // ------------------------------------ page 8: history
-                                if root.page == 8 && !root.scanning: Rectangle {
+                                // ------------------------------------ page 6: history
+                                if root.page == 6 && !root.scanning: Rectangle {
                                     width: 100%;
                                     height: 100%;
 
@@ -2155,8 +2324,8 @@ padding-bottom: 12px;
                                     }
                                 }
 
-                                // ------------------------------------ page 9: settings
-                                if root.page == 9 && !root.scanning: Rectangle {
+                                // ------------------------------------ page 7: settings
+                                if root.page == 7 && !root.scanning: Rectangle {
                                     width: 100%;
                                     height: 100%;
 
@@ -3080,7 +3249,7 @@ padding-bottom: 12px;
         KeyBinding {
             keys: @keys(Control + F);
             activated => {
-                root.page = 7;
+                root.page = 5;
                 root.search-focus-request = true;
             }
         }

@@ -37,7 +37,7 @@ function Click($hwnd, $x, $y) {
     [ShotWin]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 60
     [ShotWin]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 350
+    Start-Sleep -Milliseconds 450
 }
 
 function Shoot($hwnd, $name) {
@@ -85,12 +85,16 @@ Set-Clipboard -Value $ScanPath
 [System.Windows.Forms.SendKeys]::SendWait('^v')
 Start-Sleep -Milliseconds 300
 [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-Start-Sleep -Seconds 3
+Start-Sleep -Seconds 6
 Shoot $hwnd 'ui-overview'
 
-Click $hwnd 100 155; Shoot $hwnd 'ui-explorer'
-Click $hwnd 100 195; Shoot $hwnd 'ui-treemap'
-Click $hwnd 100 495; Shoot $hwnd 'ui-settings'
+# Sidebar: Overview, Browse, File types, Cleanup, Duplicates, Search, History, Settings.
+Click $hwnd 100 157; Shoot $hwnd 'ui-browse'
+# Click a treemap block so the screenshot shows the linked selection.
+Click $hwnd 1000 700; Start-Sleep -Milliseconds 700; Shoot $hwnd 'ui-browse-selected'
+# Switch the merged table to the largest-files lens.
+Click $hwnd 690 142; Shoot $hwnd 'ui-browse-largest'
+Click $hwnd 100 419; Shoot $hwnd 'ui-settings'
 
 $p.CloseMainWindow() | Out-Null
 if (-not $p.WaitForExit(10000)) { $p.Kill(); $p.WaitForExit() }

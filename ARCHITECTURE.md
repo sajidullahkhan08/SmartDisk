@@ -126,11 +126,13 @@ WAL mode and a busy timeout are enabled. The database is opened in a background-
 
 ## UI
 
-The Slint UI (`ui/*.slint`) is a single window with ten pages: Overview, Explorer, Treemap, Largest files, File types, Cleanup, Duplicates, Search, History and Settings, plus an info panel, context menu, cleanup preview, confirmation dialog and toast.
+The Slint UI (`ui/*.slint`) is a single window with eight pages: Overview, Browse, File types, Cleanup, Duplicates, Search, History and Settings, plus an info panel, context menu, cleanup preview, confirmation dialog and toast.
 
 `ui::backend` is the controller: it owns the current `Arc<ScanResult>`, settings, selection, sort state, cleanup plan, duplicate results and pending confirmations. Background work is polled on a timer; expensive analysis (duplicates) runs on its own thread. Keyboard shortcuts live on the root focus scope. Delete maps to Recycle Bin; Shift+Delete maps to permanent deletion with a separate confirmation.
 
-The treemap uses a squarified layout normalized to `[0,1]`; areas are proportional to sizes. Selection is synchronized between treemap, tree and details through retained models.
+The Browse page shares one state model across the folder tree, the item table and the treemap. `current_folder` decides what the tree marks and what the table lists; `browse_mode` switches the table between folder contents and the largest files in the scan. Selection is synchronized through retained models: `select_node` updates the info panel, every table model and the treemap highlight in place, while `scroll-target`/`scroll-epoch` tell the active `ListView` to bring the row into view. Navigating always returns to folder contents, because the largest-files view is a lens over the whole scan rather than a location inside the tree.
+
+The treemap uses a squarified layout normalized to `[0,1]`; areas are proportional to sizes. It is rebuilt on navigation and mode changes, but selection-only changes patch the existing cell model so the touch areas survive the two clicks of a double-click.
 
 ## Threading summary
 

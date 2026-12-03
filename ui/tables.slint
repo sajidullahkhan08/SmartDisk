@@ -6,6 +6,7 @@ component HeaderCell inherits Rectangle {
     in property <string> label;
     in property <length> cell-width: 90px;
     in property <bool> stretch: false;
+    in property <int> stretch-factor: 1;
     in property <bool> right: false;
     in property <bool> sortable: true;
     in property <bool> active-sort: false;
@@ -14,13 +15,14 @@ component HeaderCell inherits Rectangle {
     callback sort(int);
 
     width: cell-width;
-    horizontal-stretch: stretch ? 1 : 0;
+    horizontal-stretch: root.stretch ? root.stretch-factor : 0;
     background: transparent;
 
     Text {
         text: root.label + (root.active-sort ? (root.ascending ? "  ▲" : "  ▼") : "");
-        font-size: 12px;
-        font-weight: 600;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.3px;
         color: root.active-sort ? Theme.text : Theme.text-3;
         horizontal-alignment: root.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
         vertical-alignment: center;
@@ -37,91 +39,140 @@ component HeaderCell inherits Rectangle {
 }
 
 export component TableHeader inherits Rectangle {
-    in property <bool> compact: false;
+    in property <int> mode: 0;
     in property <int> sort-column: -1;
     in property <bool> sort-asc: true;
+    /// Width of the parent card, supplied from outside. Using this instead of
+    /// root.width keeps the responsive column set from depending on the
+    /// component's own computed width (which creates a layout binding loop).
+    in property <length> available-width: 900px;
     callback sort(int);
 
-    height: 28px;
+    height: 30px;
     background: Theme.panel-2;
-    border-radius: Theme.radius-sm;
 
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
+        padding-left: 14px;
+        padding-right: 14px;
         spacing: 8px;
 
-        Rectangle {
-            // The name column has no fixed width so it absorbs the remaining
-            // space, keeping the header aligned with the rows below.
-            horizontal-stretch: 1;
-            background: transparent;
-            Text {
-                text: "Name";
-                font-size: 12px;
-                font-weight: 600;
-                color: Theme.text-3;
-                vertical-alignment: center;
-                width: parent.width;
-                height: parent.height;
-                overflow: elide;
-            }
+        if root.mode == 1: HeaderCell {
+            label: "Name";
+            stretch: true;
+            stretch-factor: 3;
+            min-width: 90px;
+            column: 0;
+            active-sort: root.sort-column == 0;
+            ascending: root.sort-asc;
+            sort(col) => { root.sort(col); }
         }
-        if !root.compact: HeaderCell {
-            label: "Type";
-            cell-width: 86px;
-            column: 1;
+        if root.mode == 1 && root.available-width > 640px: HeaderCell {
+            label: "Location";
+            stretch: true;
+            stretch-factor: 2;
+            column: 9;
             sortable: false;
         }
-        HeaderCell {
+
+        // Folder-contents and search results keep a single flexible Name
+        // column, followed by the metrics that matter for deciding what to
+        // remove.
+        if root.mode == 0: HeaderCell {
+            label: "Name";
+            stretch: true;
+            min-width: 90px;
+            column: 0;
+            active-sort: root.sort-column == 0;
+            ascending: root.sort-asc;
+            sort(col) => { root.sort(col); }
+        }
+
+        if root.available-width > 300px: HeaderCell {
             label: "Size";
-            cell-width: 86px;
+            cell-width: 78px;
             right: true;
             column: 2;
             active-sort: root.sort-column == 2;
             ascending: root.sort-asc;
             sort(col) => { root.sort(col); }
         }
-        if !root.compact: HeaderCell {
+
+        if root.available-width > 480px: HeaderCell {
+            label: root.mode == 1 ? "Of scan" : "Share";
+            cell-width: 54px;
+            right: true;
+            sortable: false;
+        }
+
+        if root.mode == 0 && root.available-width > 720px: HeaderCell {
             label: "Allocated";
-            cell-width: 86px;
+            cell-width: 80px;
             right: true;
             column: 3;
             active-sort: root.sort-column == 3;
             ascending: root.sort-asc;
             sort(col) => { root.sort(col); }
         }
-        if !root.compact: HeaderCell {
+
+        if root.mode == 0 && root.available-width > 800px: HeaderCell {
+            label: "Items";
+            cell-width: 52px;
+            right: true;
+            column: 8;
+            active-sort: root.sort-column == 8;
+            ascending: root.sort-asc;
+            sort(col) => { root.sort(col); }
+        }
+
+        if root.available-width > 600px: HeaderCell {
             label: "Modified";
-            cell-width: 108px;
+            cell-width: 96px;
             column: 4;
             active-sort: root.sort-column == 4;
             ascending: root.sort-asc;
             sort(col) => { root.sort(col); }
         }
-        if !root.compact: HeaderCell {
+
+        if root.mode == 0 && root.available-width > 880px: HeaderCell {
             label: "Category";
-            cell-width: 152px;
-            column: 5;
+            cell-width: 116px;
             sortable: false;
         }
-        HeaderCell {
+
+        if root.available-width > 380px: HeaderCell {
             label: "Risk";
-            cell-width: 108px;
+            cell-width: 92px;
             column: 6;
             active-sort: root.sort-column == 6;
             ascending: root.sort-asc;
             sort(col) => { root.sort(col); }
         }
     }
+
+    Rectangle {
+        y: parent.height - 1px;
+        width: 100%;
+        height: 1px;
+        background: Theme.border;
+    }
 }
 
 export component ItemTable inherits Rectangle {
     in property <[ItemRow]> rows;
-    in property <bool> compact: false;
+    /// 0 = folder contents / search results, 1 = largest files across the scan
+    /// (which shows a full Location column instead of allocated size).
+    in property <int> mode: 0;
     in property <int> sort-column: -1;
     in property <bool> sort-asc: true;
     in property <string> empty-text: "No items";
+    /// Width of the enclosing card, supplied from outside so rows can hide
+    /// narrow columns without reading their own computed width.
+    in property <length> available-width: 900px;
+    /// Scroll the list so this row index is visible. The epoch is bumped by
+    /// the controller for every request so repeating the same index still
+    /// scrolls again.
+    in-out property <int> scroll-target: -1;
+    in-out property <int> scroll-epoch: 0;
     callback select(int, bool);
     callback activate(int);
     callback context(int, float, float);
@@ -130,19 +181,28 @@ export component ItemTable inherits Rectangle {
     background: transparent;
     clip: true;
 
+    public function scroll-to-index(index: int) {
+        if (index < 0) {
+            return;
+        }
+        list.content-y = min(0px, max(
+            0px - (list.content-height - list.height),
+            16px - 32px * index + list.height * 0.35));
+    }
+
+    changed scroll-epoch => {
+        root.scroll-to-index(root.scroll-target);
+    }
+
     VerticalLayout {
         spacing: 0px;
 
         TableHeader {
-            compact: root.compact;
+            mode: root.mode;
+            available-width: root.available-width;
             sort-column: root.sort-column;
             sort-asc: root.sort-asc;
             sort(col) => { root.sort(col); }
-        }
-
-        Rectangle {
-            height: 1px;
-            background: Theme.border;
         }
 
         if root.rows.length == 0: Text {
@@ -155,28 +215,44 @@ export component ItemTable inherits Rectangle {
             vertical-stretch: 1;
         }
 
-        if root.rows.length > 0: ListView {
+        list := ListView {
             vertical-stretch: 1;
+            visible: root.rows.length > 0;
+            horizontal-scrollbar-policy: always-off;
             for row[i] in root.rows: Rectangle {
                 width: 100%;
-                height: 31px;
+                height: 32px;
                 background: row.selected ? Theme.selected
+                    : ta.has-hover ? Theme.hover
                     : Math.mod(i, 2) == 0 ? transparent
                     : (Theme.dark ? #0d1626 : #fafcff);
 
+                // A slim accent bar marks the active row even when the
+                // selection colour is close to the row background.
+                Rectangle {
+                    visible: row.selected;
+                    x: 0px;
+                    y: 5px;
+                    width: 3px;
+                    height: parent.height - 10px;
+                    border-radius: 1.5px;
+                    background: Theme.accent;
+                }
+
                 HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
+                    padding-left: 14px;
+                    padding-right: 14px;
                     spacing: 8px;
 
-                    HorizontalLayout {
-                        horizontal-stretch: 1;
+                    if root.mode == 1: HorizontalLayout {
+                        horizontal-stretch: 2;
+                        min-width: 90px;
                         spacing: 6px;
 
                         Text {
-                            text: row.is-dir ? "▸" : "·";
-                            width: 12px;
-                            font-size: 14px;
+                            text: row.is-dir ? "▣" : "·";
+                            width: 14px;
+                            font-size: 13px;
                             color: row.is-dir ? Theme.warning : Theme.text-3;
                             vertical-alignment: center;
                             horizontal-alignment: center;
@@ -185,34 +261,60 @@ export component ItemTable inherits Rectangle {
                             text: row.name;
                             horizontal-stretch: 1;
                             font-size: 13px;
+                            font-weight: row.is-dir ? 600 : 400;
                             color: Theme.text;
                             vertical-alignment: center;
                             overflow: elide;
                         }
                     }
 
-                    if !root.compact: Text {
-                        text: row.type-label;
-                        width: 86px;
+                    if root.mode == 1 && root.available-width > 640px: Text {
+                        text: row.path;
+                        horizontal-stretch: 2;
                         font-size: 12px;
                         color: Theme.text-3;
                         vertical-alignment: center;
                         overflow: elide;
                     }
 
-                    Text {
+                    if root.mode == 0: HorizontalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 90px;
+                        spacing: 7px;
+
+                        Text {
+                            text: row.is-dir ? "▣" : "·";
+                            width: 14px;
+                            font-size: 13px;
+                            color: row.is-dir ? Theme.warning : Theme.text-3;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: row.name;
+                            horizontal-stretch: 1;
+                            font-size: 13px;
+                            font-weight: row.is-dir ? 600 : 400;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    if root.available-width > 300px: Text {
                         text: row.size;
-                        width: 86px;
+                        width: 78px;
                         font-size: 13px;
+                        font-weight: 600;
                         color: Theme.text-2;
                         horizontal-alignment: right;
                         vertical-alignment: center;
                         overflow: elide;
                     }
 
-                    if !root.compact: Text {
-                        text: row.allocated;
-                        width: 86px;
+                    if root.available-width > 480px: Text {
+                        text: Math.round(row.percent * 1000) / 10 + "%";
+                        width: 54px;
                         font-size: 12px;
                         color: Theme.text-3;
                         horizontal-alignment: right;
@@ -220,27 +322,47 @@ export component ItemTable inherits Rectangle {
                         overflow: elide;
                     }
 
-                    if !root.compact: Text {
+                    if root.mode == 0 && root.available-width > 720px: Text {
+                        text: row.allocated;
+                        width: 80px;
+                        font-size: 12px;
+                        color: Theme.text-3;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    if root.mode == 0 && root.available-width > 800px: Text {
+                        text: row.items;
+                        width: 52px;
+                        font-size: 12px;
+                        color: Theme.text-3;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    if root.available-width > 600px: Text {
                         text: row.modified;
-                        width: 108px;
+                        width: 96px;
                         font-size: 12px;
                         color: Theme.text-3;
                         vertical-alignment: center;
                         overflow: elide;
                     }
 
-                    if !root.compact: Text {
+                    if root.mode == 0 && root.available-width > 880px: Text {
                         text: row.category;
-                        width: 152px;
+                        width: 116px;
                         font-size: 12px;
                         color: row.category-color;
                         vertical-alignment: center;
                         overflow: elide;
                     }
 
-                    Text {
+                    if root.available-width > 380px: Text {
                         text: row.risk;
-                        width: 108px;
+                        width: 92px;
                         font-size: 12px;
                         font-weight: 600;
                         color: row.risk-color;
@@ -285,7 +407,7 @@ export component TreePanel inherits Rectangle {
         spacing: 0px;
 
         Rectangle {
-            height: 36px;
+            height: 34px;
             background: Theme.panel-2;
 
             HorizontalLayout {
@@ -293,23 +415,29 @@ export component TreePanel inherits Rectangle {
                 padding-right: 12px;
                 Text {
                     text: "Folders";
-                    font-size: 13px;
+                    font-size: 12px;
                     font-weight: 700;
-                    color: Theme.text;
+                    letter-spacing: 0.4px;
+                    color: Theme.text-2;
                     vertical-alignment: center;
                 }
                 Text {
                     text: root.summary;
                     horizontal-stretch: 1;
-                    font-size: 12px;
+                    font-size: 11px;
                     color: Theme.text-3;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                 }
             }
-        }
 
-        Rectangle { height: 1px; background: Theme.border; }
+            Rectangle {
+                y: parent.height - 1px;
+                width: 100%;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
 
         if root.rows.length == 0: Text {
             text: "No folders to show";
@@ -325,11 +453,21 @@ export component TreePanel inherits Rectangle {
             vertical-stretch: 1;
             for row[i] in root.rows: Rectangle {
                 width: 100%;
-                height: 27px;
+                height: 29px;
                 background: row.selected ? Theme.selected : ta.has-hover ? Theme.hover : transparent;
 
+                Rectangle {
+                    visible: row.selected;
+                    x: 0px;
+                    y: 5px;
+                    width: 3px;
+                    height: parent.height - 10px;
+                    border-radius: 1.5px;
+                    background: Theme.accent;
+                }
+
                 HorizontalLayout {
-                    padding-left: 6px + row.depth * 14px;
+                    padding-left: 6px + 14px * row.depth;
                     padding-right: 8px;
                     spacing: 3px;
 
@@ -381,7 +519,7 @@ export component TreePanel inherits Rectangle {
                         text: row.name;
                         horizontal-stretch: 1;
                         font-size: 13px;
-                        color: Theme.text;
+                        color: row.selected ? Theme.text : Theme.text-2;
                         vertical-alignment: center;
                         overflow: elide;
                     }

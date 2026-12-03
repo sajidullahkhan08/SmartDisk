@@ -58,13 +58,14 @@ The Cleanup page groups eligible items (temporary files, caches, logs, Windows U
 
 ## The engineering journey
 
-The first version (1.0.0) proved the concept end to end: a bounded-parallel metadata scanner, the ten-page UI (Overview, Explorer, treemap, Largest files, File types, Cleanup, Duplicates, Search, History, Settings), SQLite history, and the full test suite.
+The first version (1.0.0) proved the concept end to end: a bounded-parallel metadata scanner, a ten-page UI, SQLite history, and the full test suite.
 
 Then real use exposed what to fix:
 
 - **1.0.1 — UI polish.** The maximize button didn't work, header controls were cramped, and some fonts were too small. Fixed with layout rework and verified with screenshots in windowed and maximized states.
 - **1.0.2 — Performance.** Scanning felt slow next to WizTree's MFT trick, and duplicate detection crawled on large sets. I replaced directory enumeration with `FindFirstFileExW` (large-fetch, no 8.3-name lookups), removed per-entry allocations from the scan hot path, and rewrote duplicate hashing as a parallel, two-stage process (head/tail prefilter, full SHA-256 only on collisions, hard links recognized by file identity). Same results, much faster: 100,000 files in 71 ms, and a 2.3× faster duplicate pass on a 230 MB fixture.
 - **1.0.3 — Production release.** A final UI pass (unified location bar, readability), the full project published here on GitHub, and a proper public download.
+- **1.1.0 — One workspace.** Explorer, Treemap and Largest files had grown into three tabs describing the same place — you clicked in one and re-found the item in another. They are now a single **Browse** page modeled on the part of WizTree that works best: a tree and a sortable table above, an interactive treemap below, a draggable divider between them, and selection that stays linked in both directions. Click a rectangle and its row is highlighted, scrolled into view, and its exact path and risk are shown with a "Show in folder" action; select a row and the rectangle is outlined. The page count dropped from nine to eight without removing a single capability.
 
 Throughout, I refused to let unverifiable claims ship: every performance number in this repository is measured and reproducible (`PERFORMANCE.md`), every release was installed, launched and uninstalled for real (`TESTING.md`), and features that couldn't be honestly verified are labeled **Not Verified** rather than implied done.
 

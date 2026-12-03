@@ -12,7 +12,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::{
     AppWindow, CategoryRow, ContextAction, CrumbRow, DriveOption, DuplicateRow, EvidenceRow,
-    ExtensionRow, GroupRow, HistoryRow, ItemRow, PlanRow, TopRow, TreemapCell, TreeRow,
+    ExtensionRow, GroupRow, HistoryRow, ItemRow, LegendRow, PlanRow, TopRow, TreemapCell, TreeRow,
 };
 
 use crate::analysis::duplicates::{describe_group, DuplicateGroup, DuplicateSnapshot};
@@ -77,10 +77,17 @@ pub struct Backend {
     result: RefCell<Option<Arc<ScanResult>>>,
     selected: Cell<i32>,
     current_folder: Cell<NodeId>,
-    treemap_path: RefCell<Vec<NodeId>>,
+    /// 0 = contents of the current folder, 1 = largest files in the scan.
+    browse_mode: Cell<i32>,
+    /// Order of the rows currently displayed in each table, used to scroll the
+    /// matching row into view when the selection comes from the treemap.
+    explorer_ids: RefCell<Vec<NodeId>>,
+    largest_order: RefCell<Vec<NodeId>>,
     expanded: RefCell<HashSet<NodeId>>,
     deleted: RefCell<HashSet<NodeId>>,
     largest_ids: RefCell<Vec<NodeId>>,
+    largest_file_id: Cell<i32>,
+    largest_folder_id: Cell<i32>,
     item_sort: Cell<(i32, bool)>,
     largest_sort: Cell<(i32, bool)>,
     search_sort: Cell<(i32, bool)>,
@@ -516,8 +523,8 @@ impl Backend {
         self.deleted.borrow_mut().clear();
         self.selected.set(-1);
         self.current_folder.set(arc.root);
-        self.treemap_path.borrow_mut().clear();
-        self.treemap_path.borrow_mut().push(arc.root);
+        self.browse_mode.set(0);
+        window.set_browse_mode(0);
         self.expanded.borrow_mut().clear();
         self.expanded.borrow_mut().insert(arc.root);
         self.search_ids.borrow_mut().clear();
@@ -681,6 +688,10 @@ impl Backend {
             window.set_has_volume(false);
         }
 
+        self.largest_file_id
+            .set(stats.largest_file.as_ref().map(|(id, _, _)| *id as i32).unwrap_or(-1));
+        self.largest_folder_id
+            .set(stats.largest_folder.as_ref().map(|(id, _, _)| *id as i32).unwrap_or(-1));
         if let Some((_, path, size)) = &stats.largest_file {
             let name = Path::new(path)
                 .file_name()
@@ -768,10 +779,16 @@ impl Backend {
 
         let total = ids.len();
         ids.truncate(MAX_EXPLORER_ITEMS);
+        let share_base = result
+            .node(folder)
+            .map(|node| node.size)
+            .unwrap_or(0)
+            .max(1);
         let rows: Vec<ItemRow> = ids
             .iter()
-            .map(|id| self.item_row(&result, *id, selected == *id as i32))
+            .map(|id| self.item_row(&result, *id, selected == *id as i32, share_base))
             .collect();
+        *self.explorer_ids.borrow_mut() = ids.clone();
         window.set_items(self.own_rows(&self.explorer_model, rows));
         window.set_item_sort_column(column);
         window.set_item_sort_asc(asc);
@@ -810,7 +827,9 @@ impl Backend {
     }
 
     fn tree_rows(&self, result: &ScanResult) -> Vec<TreeRow> {
-        let selected = self.selected.get();
+        // The tree marks the folder whose contents are on screen, not the row
+        // selected inside the table, so it always answers "where am I?".
+        let current = self.current_folder.get();
         let expanded = self.expanded.borrow().clone();
         let deleted = self.deleted.borrow();
         let mut rows = Vec::new();
@@ -847,7 +866,7 @@ impl Backend {
                 is_dir: node.is_dir,
                 expanded: expanded.contains(&id),
                 has_children: !children.is_empty(),
-                selected: selected == id as i32,
+                selected: current == id,
                 color: rgb(node.category.color()),
             });
             if expanded.contains(&id) {
@@ -859,7 +878,7 @@ impl Backend {
         rows
     }
 
-    fn item_row(&self, result: &ScanResult, id: NodeId, selected: bool) -> ItemRow {
+    fn item_row(&self, result: &ScanResult, id: NodeId, selected: bool, share_base: u64) -> ItemRow {
         let node = &result.nodes[id as usize];
         let extension = node.extension();
         let type_label = if node.is_dir {
@@ -869,13 +888,25 @@ impl Backend {
         } else {
             format!("{} file", extension.to_ascii_uppercase())
         };
+        let share = if share_base == 0 {
+            0.0
+        } else {
+            (node.size as f64 / share_base as f64).min(1.0) as f32
+        };
+        let items = if node.is_dir {
+            format_count(node.file_count.saturating_add(node.dir_count))
+        } else {
+            "—".to_string()
+        };
         ItemRow {
             id: id as i32,
             name: ss(node.name.clone()),
             path: ss(result.path_of(id)),
             type_label: ss(type_label),
             size: ss(format_size(node.size)),
+            percent: share,
             allocated: ss(format_size(node.allocated)),
+            items: ss(items),
             modified: ss(node
                 .modified
                 .map(format_timestamp)
@@ -935,19 +966,52 @@ impl Backend {
         }
     }
 
+    /// Make `id` the folder shown by the tree, table and treemap.
+    ///
+    /// Navigating always returns to the folder-contents view: the largest-file
+    /// view is a lens over the whole scan, not a place inside the tree.
+    fn navigate_to(&self, id: NodeId, expand_ancestors: bool) {
+        let Some(result) = self.current_result() else { return };
+        let Some(node) = result.node(id) else { return };
+        if !node.is_dir {
+            return;
+        }
+        self.current_folder.set(id);
+        self.selected.set(-1);
+        self.browse_mode.set(0);
+        if let Some(window) = self.window() {
+            window.set_browse_mode(0);
+        }
+        {
+            let mut expanded = self.expanded.borrow_mut();
+            expanded.insert(id);
+            if expand_ancestors {
+                let mut cursor = id;
+                let mut guard = 0;
+                while let Some(parent) = result.parent_of(cursor) {
+                    expanded.insert(parent);
+                    cursor = parent;
+                    guard += 1;
+                    if guard > 4096 {
+                        break;
+                    }
+                }
+            }
+        }
+        self.refresh_explorer();
+        self.refresh_treemap();
+        self.refresh_info();
+        self.sync_selection();
+        self.sync_treemap_selection();
+        self.update_status_bar();
+    }
+
     fn activate_node(&self, id: i32) {
         let Some(result) = self.current_result() else { return };
         let id = id.max(0) as NodeId;
         let Some(node) = result.node(id) else { return };
         if node.is_dir {
-            self.expanded.borrow_mut().insert(id);
-            self.current_folder.set(id);
-            self.selected.set(-1);
-            self.refresh_explorer();
-            self.refresh_info();
-            self.sync_selection();
-            self.sync_treemap_selection();
-            self.update_status_bar();
+            self.navigate_to(id, true);
         } else {
             let path = result.path_of(id);
             match shell::open_path(Path::new(&path)) {
@@ -958,42 +1022,22 @@ impl Backend {
     }
 
     fn go_up(&self) {
-        let Some(result) = self.current_result() else { return };
-        let Some(window) = self.window() else { return };
-        if window.get_page() == 2 {
-            let mut path = self.treemap_path.borrow_mut();
-            if path.len() > 1 {
-                path.pop();
-            }
-            drop(path);
-            self.refresh_treemap();
+        if self.browse_mode.get() == 1 {
+            self.set_browse_mode(0);
             return;
         }
+        let Some(result) = self.current_result() else { return };
         let folder = self.current_folder.get();
         if let Some(parent) = result.parent_of(folder) {
-            self.current_folder.set(parent);
-            self.selected.set(-1);
-            self.refresh_explorer();
-            self.refresh_info();
+            self.navigate_to(parent, true);
         }
     }
 
     fn crumb_clicked(&self, id: i32) {
-        let Some(result) = self.current_result() else { return };
-        let id = id.max(0) as NodeId;
-        if result.node(id).is_none() {
+        if id < 0 {
             return;
         }
-        let mut path = self.treemap_path.borrow_mut();
-        if let Some(position) = path.iter().position(|n| *n == id) {
-            path.truncate(position + 1);
-        } else {
-            path.clear();
-            path.push(result.root);
-            path.push(id);
-        }
-        drop(path);
-        self.refresh_treemap();
+        self.navigate_to(id as NodeId, true);
     }
 
     fn tree_toggle(&self, id: i32) {
@@ -1014,33 +1058,90 @@ impl Backend {
     }
 
     fn top_level_clicked(&self, id: i32) {
-        if id >= 0 {
-            let id = id as NodeId;
-            self.expanded.borrow_mut().insert(id);
-            self.current_folder.set(id);
-            self.selected.set(-1);
-            if let Some(window) = self.window() {
-                window.set_page(1);
-            }
-            self.refresh_explorer();
-            self.refresh_info();
-        }
-    }
-
-    fn overview_open_largest(&self, index: i32, _is_dir: bool) {
-        if index < 0 {
+        if id < 0 {
             return;
-        }
-        let Some(result) = self.current_result() else { return };
-        let id = self.largest_ids.borrow().first().copied();
-        let Some(id) = id else { return };
-        if let Some(parent) = result.parent_of(id) {
-            self.current_folder.set(parent);
         }
         if let Some(window) = self.window() {
             window.set_page(1);
         }
-        self.select_node(id as i32, true);
+        self.navigate_to(id as NodeId, true);
+    }
+
+    fn overview_open_largest(&self, index: i32, is_dir: bool) {
+        if index < 0 {
+            return;
+        }
+        let Some(window) = self.window() else { return };
+        window.set_page(1);
+        if is_dir {
+            let id = self.largest_folder_id.get();
+            if id >= 0 {
+                self.navigate_to(id as NodeId, true);
+            }
+            return;
+        }
+        let id = self.largest_file_id.get();
+        if id < 0 {
+            return;
+        }
+        self.browse_mode.set(1);
+        window.set_browse_mode(1);
+        self.refresh_explorer();
+        self.refresh_largest();
+        self.refresh_treemap();
+        self.select_node(id, true);
+        self.scroll_to_node(id);
+    }
+
+    /// Switch between "folder contents" and "largest files" on the Browse page.
+    fn set_browse_mode(&self, mode: i32) {
+        let mode = mode.clamp(0, 1);
+        self.browse_mode.set(mode);
+        if let Some(window) = self.window() {
+            window.set_browse_mode(mode);
+        }
+        self.refresh_explorer();
+        self.refresh_largest();
+        self.refresh_treemap();
+        self.sync_selection();
+    }
+
+    /// Bring a row selected in the treemap into view in the matching table.
+    fn scroll_to_node(&self, id: i32) {
+        let Some(window) = self.window() else { return };
+        let order = if self.browse_mode.get() == 1 {
+            self.largest_order.borrow().clone()
+        } else {
+            self.explorer_ids.borrow().clone()
+        };
+        if let Some(index) = order.iter().position(|node| *node == id.max(0) as NodeId) {
+            window.set_browse_scroll_target(index as i32);
+            window.set_browse_scroll_epoch(window.get_browse_scroll_epoch() + 1);
+        }
+    }
+
+    fn treemap_select(&self, id: i32) {
+        self.select_node(id, false);
+        self.scroll_to_node(id);
+    }
+
+    /// Reveal the selected file or folder inside its parent folder.
+    fn locate_selected(&self) {
+        let id = self.selected.get();
+        if id < 0 {
+            return;
+        }
+        let Some(result) = self.current_result() else { return };
+        let node_id = id as NodeId;
+        let Some(node) = result.node(node_id) else { return };
+        if node.is_dir {
+            self.navigate_to(node_id, true);
+            return;
+        }
+        let Some(parent) = result.parent_of(node_id) else { return };
+        self.navigate_to(parent, true);
+        self.select_node(id, true);
+        self.scroll_to_node(id);
     }
 
     // ---------------------------------------------------------------- treemap
@@ -1050,14 +1151,26 @@ impl Backend {
         let Some(result) = self.current_result() else {
             return;
         };
-        let mut path = self.treemap_path.borrow_mut();
-        if path.is_empty() {
-            path.push(result.root);
+        let mode = self.browse_mode.get();
+        let folder = self.current_folder.get();
+        let folder = if result.node(folder).is_some() {
+            folder
+        } else {
+            result.root
+        };
+
+        // Breadcrumbs follow the folder shown in the table, so all three
+        // views always describe the same place.
+        let mut path: Vec<NodeId> = Vec::new();
+        let mut cursor = Some(folder);
+        while let Some(id) = cursor {
+            path.push(id);
+            cursor = result.parent_of(id);
+            if path.len() > 4096 {
+                break;
+            }
         }
-        while path.len() > 1 && result.node(*path.last().unwrap()).is_none() {
-            path.pop();
-        }
-        let folder = *path.last().unwrap();
+        path.reverse();
         let breadcrumbs: Vec<CrumbRow> = path
             .iter()
             .map(|id| CrumbRow {
@@ -1072,22 +1185,33 @@ impl Backend {
                 }),
             })
             .collect();
-        drop(path);
         window.set_breadcrumbs(model(breadcrumbs));
 
         let selected = self.selected.get();
         let deleted = self.deleted.borrow();
-        let mut children: Vec<NodeId> = result
-            .child_ids(folder)
-            .into_iter()
-            .filter(|id| {
-                !deleted.contains(id)
-                    && result
-                        .node(*id)
-                        .map(|n| n.size > 0)
-                        .unwrap_or(false)
-            })
-            .collect();
+        let mut children: Vec<NodeId> = if mode == 1 {
+            // The largest-file view keeps the same layout: the biggest files
+            // in the scan become the blocks.
+            self.largest_ids
+                .borrow()
+                .iter()
+                .copied()
+                .filter(|id| !deleted.contains(id))
+                .take(MAX_TREEMAP_CELLS)
+                .collect()
+        } else {
+            result
+                .child_ids(folder)
+                .into_iter()
+                .filter(|id| {
+                    !deleted.contains(id)
+                        && result
+                            .node(*id)
+                            .map(|n| n.size > 0)
+                            .unwrap_or(false)
+                })
+                .collect()
+        };
         children.sort_by(|a, b| {
             result.nodes[*b as usize]
                 .size
@@ -1125,24 +1249,50 @@ impl Backend {
         let empty = cells.is_empty();
         window.set_treemap_cells(self.own_rows(&self.treemap_model, cells));
         window.set_treemap_empty(empty);
-        window.set_treemap_total(ss(result
-            .node(folder)
-            .map(|n| format_size(n.size))
-            .unwrap_or_else(|| "0 B".into())));
+
+        let total_size = if mode == 1 {
+            result.stats.total_size
+        } else {
+            result.node(folder).map(|n| n.size).unwrap_or(0)
+        };
+        window.set_treemap_total(ss(format_size(total_size)));
+
+        // A short colour key for the blocks. Keeping it to the largest
+        // categories avoids a busy header on drives with many file types.
+        let legend: Vec<LegendRow> = category_stats(&result)
+            .into_iter()
+            .filter(|stat| stat.size > 0)
+            .take(5)
+            .map(|stat| LegendRow {
+                name: ss(stat.category.label()),
+                color: rgb(stat.category.color()),
+            })
+            .collect();
+        window.set_treemap_legend(model(legend));
+
         if empty {
-            window.set_treemap_info(ss("This folder has no items with a measurable size."));
+            window.set_treemap_info(ss(if mode == 1 {
+                "There are no files with a measurable size in this scan."
+            } else {
+                "This folder has no items with a measurable size."
+            }));
+        } else if mode == 1 {
+            window.set_treemap_info(ss(format!(
+                "The {} largest files in the scan. Click a block to highlight the file above; double-click to open it.",
+                format_count(children.len() as u64)
+            )));
         } else if total_children > MAX_TREEMAP_CELLS {
             window.set_treemap_info(ss(format!(
-                "Showing the {} largest of {} items. Double-click a folder to zoom in.",
+                "Showing the {} largest of {} items. Click to select, double-click a folder to open it.",
                 MAX_TREEMAP_CELLS, total_children
             )));
         } else if has_subfolder {
             window.set_treemap_info(ss(
-                "Double-click a folder to zoom in. Right-click for file actions.",
+                "Click a block to select it above. Double-click a folder to open it; right-click for file actions.",
             ));
         } else {
             window.set_treemap_info(ss(
-                "This folder contains files only. Click to select, right-click for actions.",
+                "This folder contains files only. Click a block to select it; right-click for actions.",
             ));
         }
     }
@@ -1151,15 +1301,15 @@ impl Backend {
         let Some(result) = self.current_result() else { return };
         let id = id.max(0) as NodeId;
         let Some(node) = result.node(id) else { return };
-        if !node.is_dir {
-            self.select_node(id as i32, false);
-            return;
+        if node.is_dir {
+            self.navigate_to(id, true);
+        } else {
+            let path = result.path_of(id);
+            match shell::open_path(Path::new(&path)) {
+                Ok(()) => {}
+                Err(error) => self.toast(&error, true),
+            }
         }
-        self.treemap_path.borrow_mut().push(id);
-        self.selected.set(id as i32);
-        self.refresh_treemap();
-        self.refresh_info();
-        self.sync_selection();
     }
 
     // ---------------------------------------------------------------- largest
@@ -1180,15 +1330,17 @@ impl Backend {
             .filter(|id| !deleted.contains(id))
             .collect();
         sort_ids(&result, &mut ids, column, asc);
+        let share_base = result.stats.total_size.max(1);
         let rows: Vec<ItemRow> = ids
             .iter()
-            .map(|id| self.item_row(&result, *id, selected == *id as i32))
+            .map(|id| self.item_row(&result, *id, selected == *id as i32, share_base))
             .collect();
+        *self.largest_order.borrow_mut() = ids.clone();
         window.set_largest_rows(self.own_rows(&self.largest_model, rows));
         window.set_largest_sort_column(column);
         window.set_largest_sort_asc(asc);
         window.set_largest_summary(ss(format!(
-            "The {} largest files in this scan. Double-click a file to open it; use the context menu for safe actions.",
+            "{} files · click a treemap block to select it",
             format_count(ids.len() as u64)
         )));
     }
@@ -1321,9 +1473,10 @@ impl Backend {
             .filter(|id| !deleted.contains(id))
             .collect();
         sort_ids(&result, &mut ids, column, asc);
+        let share_base = result.stats.total_size.max(1);
         let rows: Vec<ItemRow> = ids
             .iter()
-            .map(|id| self.item_row(&result, *id, selected == *id as i32))
+            .map(|id| self.item_row(&result, *id, selected == *id as i32, share_base))
             .collect();
         window.set_search_rows(self.own_rows(&self.search_model, rows));
         window.set_search_sort_column(column);
@@ -1351,7 +1504,7 @@ impl Backend {
             .map(|i| i as i32 + 1)
             .unwrap_or(0);
         window.set_search_cat_index(index);
-        window.set_page(7);
+        window.set_page(5);
         self.run_search();
     }
 
@@ -2726,27 +2879,29 @@ impl Backend {
 
     fn nav(&self, page: i32) {
         let Some(window) = self.window() else { return };
-        if !(0..=9).contains(&page) {
+        if !(0..=7).contains(&page) {
             return;
         }
         window.set_context_visible(false);
         window.set_page(page);
         match page {
-            1 => self.refresh_explorer(),
-            2 => self.refresh_treemap(),
-            3 => self.refresh_largest(),
-            4 => self.refresh_file_types(),
-            5 => self.refresh_cleanup(),
-            6 => self.refresh_duplicates(),
-            8 => self.refresh_history(),
-            9 => self.refresh_settings_props(),
+            1 => {
+                self.refresh_explorer();
+                self.refresh_largest();
+                self.refresh_treemap();
+            }
+            2 => self.refresh_file_types(),
+            3 => self.refresh_cleanup(),
+            4 => self.refresh_duplicates(),
+            6 => self.refresh_history(),
+            7 => self.refresh_settings_props(),
             _ => {}
         }
     }
 
     fn sort_items(&self, column: i32) -> bool {
         let (current, asc) = self.item_sort.get();
-        let next = if current == column { !asc } else { !matches!(column, 2 | 3 | 4) };
+        let next = if current == column { !asc } else { !matches!(column, 2 | 3 | 4 | 8) };
         self.item_sort.set((column, next));
         next
     }
@@ -2762,14 +2917,14 @@ impl Backend {
 
     fn largest_sort(&self, column: i32) {
         let (current, asc) = self.largest_sort.get();
-        let next = if current == column { !asc } else { !matches!(column, 2 | 3 | 4) };
+        let next = if current == column { !asc } else { !matches!(column, 2 | 3 | 4 | 8) };
         self.largest_sort.set((column, next));
         self.refresh_largest();
     }
 
     fn search_sort(&self, column: i32) {
         let (current, asc) = self.search_sort.get();
-        let next = if current == column { !asc } else { !matches!(column, 2 | 3 | 4) };
+        let next = if current == column { !asc } else { !matches!(column, 2 | 3 | 4 | 8) };
         self.search_sort.set((column, next));
         self.refresh_search();
     }
@@ -2781,6 +2936,8 @@ impl Backend {
         }
         self.selected.set(-1);
         self.refresh_explorer();
+        self.sync_selection();
+        self.sync_treemap_selection();
     }
 
     fn tick_file_op(&self) {
@@ -2839,6 +2996,10 @@ fn sort_ids(result: &ScanResult, ids: &mut [NodeId], column: i32, asc: bool) {
             3 => na.allocated.cmp(&nb.allocated),
             4 => na.modified.cmp(&nb.modified),
             6 => na.risk.cmp(&nb.risk),
+            8 => na
+                .file_count
+                .saturating_add(na.dir_count)
+                .cmp(&nb.file_count.saturating_add(nb.dir_count)),
             _ => na.size.cmp(&nb.size),
         };
         let ordering = ordering.then_with(|| {
@@ -2880,10 +3041,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
         result: RefCell::new(None),
         selected: Cell::new(-1),
         current_folder: Cell::new(INVALID_NODE),
-        treemap_path: RefCell::new(Vec::new()),
+        browse_mode: Cell::new(0),
+        explorer_ids: RefCell::new(Vec::new()),
+        largest_order: RefCell::new(Vec::new()),
         expanded: RefCell::new(HashSet::new()),
         deleted: RefCell::new(HashSet::new()),
         largest_ids: RefCell::new(Vec::new()),
+        largest_file_id: Cell::new(-1),
+        largest_folder_id: Cell::new(-1),
         item_sort: Cell::new((2, false)),
         largest_sort: Cell::new((2, false)),
         search_sort: Cell::new((2, false)),
@@ -2948,6 +3113,9 @@ fn wire(window: &AppWindow, backend: &Rc<Backend>) {
     window.on_nav(move |page| b.nav(page));
 
     let b = backend.clone();
+    window.on_browse_mode_changed(move |mode| b.set_browse_mode(mode));
+
+    let b = backend.clone();
     window.on_rescan_requested(move || {
         if let Some(result) = b.current_result() {
             b.start_scan(PathBuf::from(result.root_path.clone()));
@@ -2963,7 +3131,7 @@ fn wire(window: &AppWindow, backend: &Rc<Backend>) {
     window.on_crumb_clicked(move |id| b.crumb_clicked(id));
 
     let b = backend.clone();
-    window.on_tree_select(move |id, _additive| b.select_node(id, false));
+    window.on_tree_select(move |id, _additive| b.navigate_to(id.max(0) as NodeId, true));
 
     let b = backend.clone();
     window.on_tree_activate(move |id| b.activate_node(id));
@@ -2984,7 +3152,7 @@ fn wire(window: &AppWindow, backend: &Rc<Backend>) {
     window.on_item_context(move |id, x, y| b.show_context(id, x, y));
 
     let b = backend.clone();
-    window.on_treemap_select(move |id, _additive| b.select_node(id, false));
+    window.on_treemap_select(move |id, _additive| b.treemap_select(id));
 
     let b = backend.clone();
     window.on_treemap_activate(move |id| b.treemap_zoom(id));
@@ -3072,6 +3240,9 @@ fn wire(window: &AppWindow, backend: &Rc<Backend>) {
 
     let b = backend.clone();
     window.on_reveal_selected(move || b.reveal_selected());
+
+    let b = backend.clone();
+    window.on_locate_selected(move || b.locate_selected());
 
     let b = backend.clone();
     window.on_properties_selected(move || b.properties_selected());

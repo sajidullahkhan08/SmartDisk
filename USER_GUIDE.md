@@ -34,32 +34,43 @@ SmartDisk does not require elevation. Without administrator rights some system f
 
 ### Overview
 
-Total logical size, allocated size (cluster-rounded), file/folder counts, error count, elapsed time, average file size and volume usage. The largest file and folder are shown with shortcuts to reveal them. **Space by category** lists categories sorted by size; clicking one opens Search filtered to that category. **Top-level folders** shows direct children of the scanned root with their share.
+Total logical size, allocated size (cluster-rounded), file/folder counts, error count, elapsed time, average file size and volume usage. The largest file and folder are shown with **Show** buttons that open them in Browse, ready for action. **Space by category** lists categories sorted by size; clicking one opens Search filtered to that category. **Top-level folders** shows direct children of the scanned root with their share.
 
-### Explorer
+### Browse
 
-The folder tree on the left and the item table on the right. Columns: name, size, allocated, modified, category, risk, and files/folders. Click a header to sort; click a folder to browse into it.
+Browse is the main workspace: a folder tree on the left, a sortable file table on the right, and a treemap below. All three describe the same place, so a click in one updates the others.
 
-Actions:
+**Location bar** — **↑** goes to the parent folder, the breadcrumb buttons jump to any ancestor, and the right end shows the total size of the current folder. **Reveal** shows the selected item in Windows Explorer.
 
-- **Double-click** a folder to open it; double-click a file to open it with its default program.
+**Folder tree** — expand/collapse with the arrows, click a folder to browse into it, or double-click to expand and open it. The highlighted row marks the folder currently shown.
+
+**File table** — columns: name, size, share of the current folder (or of the whole scan in largest-files mode), allocated size, item count, modified time, category and deletion risk. Click a header to sort; resize the window and less important columns hide automatically. The **Folder contents / Largest files** tabs switch the table without leaving the page:
+
+- **Folder contents** — direct children of the current folder. The share column is relative to that folder.
+- **Largest files** — the biggest files anywhere in the scan, with a full **Location** column. The share column is relative to the whole scan.
+
+The three small buttons in the table header copy, rename or recycle the selected item.
+
+**Treemap** — rectangle area is proportional to size and colour follows the classification category; the legend names the largest categories. It shows the current folder's children, or the largest files in the scan when the largest-files tab is active.
+
+- **Click** a block to select it. The matching row is highlighted and scrolled into view, and the selection strip under the treemap shows the item's name, full path, size and risk.
+- **Double-click** a folder block to open it, or a file block to launch the file.
+- **Right-click** a block for the same context menu as the table.
+- **Show in folder** in the selection strip navigates to the containing folder and selects the file there — useful after finding a large file in the treemap.
+
+Drag the divider between the table and the treemap to give either half more room; the split is kept while you work and adapts when the window is resized.
+
+**Actions:**
+
+- **Double-click** a folder row to open it; double-click a file to open it with its default program.
 - **Right-click** for the context menu: Open, Open with, Reveal in Explorer, Properties, Copy, Cut, Rename, Recycle, Delete permanently.
 - **Ctrl+C / Ctrl+X / Ctrl+V** copy, cut and paste into the current folder.
 - **F2** renames; invalid names and existing targets are rejected.
 - **Delete** moves the selection to the Recycle Bin. **Shift+Delete** permanently deletes after a separate confirmation.
-- **Go up** and breadcrumbs navigate the hierarchy.
 
 Selecting an item fills the info panel (see below). File operations are performed by Windows' own shell, so conflict prompts look like Explorer's.
 
-### Treemap
-
-A squarified treemap of the current folder's children. Rectangle area is proportional to size; color follows the classification category. Use the breadcrumb to go back, or double-click a folder rectangle to zoom into it. Selection is synchronized with the tree and details. Empty folders and zero-byte items do not receive area.
-
-Treemap totals are logical sizes, not allocated sizes, and exclude reparse-point targets that were not followed.
-
-### Largest files
-
-The largest files in the scan, sortable by size, allocated size, name, location and category. Use the **Show** action to reveal a file in Explorer. Selecting a row opens its details.
+Treemap totals are logical sizes, not allocated sizes, and exclude reparse-point targets that were not followed. Empty folders and zero-byte items do not receive area.
 
 ### File types
 

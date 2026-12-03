@@ -2,6 +2,34 @@
 
 All notable changes to SmartDisk are documented here. The format follows Keep a Changelog and the project uses semantic versioning.
 
+## [1.1.0] — 2026-12-04
+
+Workspace release. Explorer, Treemap and Largest files were three views of the same data, so they are now one **Browse** page: tree and table on top, treemap underneath, linked selection in both directions. Navigation drops from nine pages to eight.
+
+### Added
+
+- **Merged Browse workspace.** The folder tree and the sortable item table occupy the upper half, the treemap the lower half, and a draggable divider between them. Dragging resizes either half; double-clicking the divider restores the default 60/40 split. The ratio is clamped so neither pane collapses.
+- **Two linked lenses.** The table switches between **Folder contents** (children of the current folder) and **Largest files** (biggest files across the whole scan, with a Location column) without leaving the page. The treemap follows the same selection.
+- **Linked selection in both directions.** Click a treemap block and the matching row is highlighted, scrolled into view, and described in the selection strip (name, full path, size, risk) with a **Show in folder** action. Select a row or tree node and the matching treemap block is outlined. Double-click a block to open a folder or launch a file; right-click for the item context menu.
+- **Responsive table columns.** Allocated size, item count, modified time, category and risk hide progressively as the window narrows, so Name and Size always remain readable. Item names keep a minimum width instead of collapsing to an ellipsis.
+
+### Changed
+
+- Navigation is now Overview, Browse, File types, Cleanup, Duplicates, Search, History and Settings. The separate Explorer, Treemap and Largest files pages were removed.
+- The Overview page's largest-file and largest-folder **Show** actions open the item in Browse.
+- The table header receives its width from the page instead of measuring itself; this removes a Slint layout binding loop that could misplace columns at small widths.
+- The treemap legend chips are aligned on one row and no longer overlap the treemap title at narrow widths.
+
+### Fixed
+
+- The status bar could be pushed out of the window on the Browse page; the page now declares an explicit size.
+- The status bar and sidebar footer were clipped when the window was short.
+
+### Verification
+
+- `tools\build.cmd test`: 128 passed, 0 failed (65 + 11 + 8 + 13 + 1 + 15 + 15); the two performance benchmarks remain opt-in.
+- UI verified on the release build in light and dark themes, with treemap→table selection, table→treemap highlighting, both table lenses, the divider drag, the empty state and a narrow 1100×760 window. Evidence and commands: [TESTING.md](TESTING.md).
+
 ## [1.0.3] — 2026-11-12
 
 UI polish and documentation release. No functional, scanner or risk-engine changes.

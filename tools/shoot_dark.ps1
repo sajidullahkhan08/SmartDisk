@@ -91,7 +91,7 @@ Start-Sleep -Seconds 3
 # Settings page, toggle dark theme on and apply it via "Save settings"
 # (client coords; the checkbox sits at about y=191 and the save button
 # at about y=95 once the title bar is excluded).
-Click $hwnd 100 495
+Click $hwnd 100 419
 Start-Sleep -Milliseconds 400
 Click $hwnd 1355 191
 Start-Sleep -Milliseconds 300
@@ -105,7 +105,7 @@ Start-Sleep -Milliseconds 400
 Shoot $hwnd 'ui-dark'
 
 # Restore the original theme (toggle off, save) and close.
-Click $hwnd 100 495
+Click $hwnd 100 419
 Start-Sleep -Milliseconds 400
 Click $hwnd 1355 191
 Start-Sleep -Milliseconds 300

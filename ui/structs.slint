@@ -23,7 +23,10 @@ export struct ItemRow {
     path: string,
     type-label: string,
     size: string,
+    // Share of the folder (contents view) or of the whole scan (largest view).
+    percent: float,
     allocated: string,
+    items: string,
     modified: string,
     category: string,
     category-color: color,
@@ -73,6 +76,11 @@ export struct TreemapCell {
 export struct CrumbRow {
     id: int,
     name: string,
+}
+
+export struct LegendRow {
+    name: string,
+    color: color,
 }
 
 export struct GroupRow {

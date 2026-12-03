@@ -3,7 +3,7 @@
 ; The per-user install avoids requiring administrator rights.
 
 #define AppName "SmartDisk"
-#define AppVersion "1.0.3"
+#define AppVersion "1.1.0"
 #define AppPublisher "SmartDisk contributors"
 #define AppExeName "SmartDisk.exe"
 

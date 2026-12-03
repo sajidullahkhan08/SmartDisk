@@ -342,6 +342,39 @@ export component ToggleRow inherits Rectangle {
     }
 }
 
+// A tab inside a segmented control. The group draws the track; each tab only
+// paints its own pill so the selected state reads clearly in both themes.
+export component SegmentedTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    in property <length> tab-width: 132px;
+    callback clicked();
+
+    width: tab-width;
+    height: 28px;
+    border-radius: 6px;
+    background: root.selected ? Theme.panel : transparent;
+    border-width: root.selected ? 1px : 0px;
+    border-color: Theme.border;
+
+    Text {
+        text: root.label;
+        font-size: 12px;
+        font-weight: root.selected ? 700 : 500;
+        color: root.selected ? Theme.text : Theme.text-2;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: root.width;
+        height: root.height;
+        overflow: elide;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component FolderPath inherits Rectangle {
     in property <string> path;
 

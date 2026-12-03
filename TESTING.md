@@ -1,6 +1,6 @@
 # Testing and verification
 
-This document records what was actually executed for SmartDisk, on which environment, and what remains unverified. Results are not extrapolated. The bulk of the log covers 1.0.2; a 1.0.3 re-verification section near the top records what was re-executed for the UI polish release.
+This document records what was actually executed for SmartDisk, on which environment, and what remains unverified. Results are not extrapolated. The bulk of the log covers 1.0.2; the 1.1.0 and 1.0.3 re-verification sections near the top record what was re-executed for the merged-workspace and UI-polish releases.
 
 ## Environment
 
@@ -37,6 +37,35 @@ Command: `tools\build.cmd test` (debug profile) and `tools\build.cmd test --rele
 | **Total executed** | **128** | **128 passed, 0 failed** |
 
 Doc-tests: none. The suite executes in a few seconds after compilation.
+
+## 1.1.0 re-verification
+
+The 1.1.0 release merged Explorer, Treemap and Largest files into one Browse page and changed no scanner, classification, risk or file-operation code. Re-executed on 2026-12-04 on the same environment as above.
+
+### Build and tests
+
+- `tools\build.cmd check` — clean.
+- `tools\build.cmd test` (debug): 128 passed, 0 failed across the same seven targets listed above; the two performance benchmarks remain ignored by default.
+- `tools\build.cmd build --release` — produced `target\release\SmartDisk.exe`, version resource 1.1.0.0.
+
+### Merged Browse workspace
+
+Driven on the release build through the software renderer with real mouse input (`tools\shoot_pages.ps1`, `tools\shoot_empty.ps1`, `tools\shoot_dark.ps1`) against the fixture `target\ui-test-tree` (57 files, 40.8 MB, including duplicate pairs `photo.jpg`/`photo-copy.jpg` and `logo.png`/`logo-backup.png`):
+
+- **One page, eight navigation entries.** Overview, Browse, File types, Cleanup, Duplicates, Search, History, Settings. The tree, table and treemap all render inside Browse (`docs\screenshots\ui-browse.png`).
+- **Treemap → table.** Clicking the Documents block selected it, highlighted the Documents row in the table, scrolled the table to it, opened the Details panel for it, and filled the selection strip with its name, full path, size and risk (`docs\screenshots\ui-browse-selected.png`). Double-click opened the folder; the table then showed its children.
+- **Table → treemap.** Selecting a row drew the 2 px white outline on the corresponding block. This was confirmed by pixel sample, not by eye: the selected block's outline reads `(255,255,255)` at its edge, while surrounding blocks keep the light panel border (`docs\evidence\1.1.0\browse-narrow-folder.png`).
+- **Largest-files lens.** Switching the tab listed the largest files in the scan with a Location column and rebuilt the treemap from those files; switching back restored folder contents (`docs\screenshots\ui-browse-largest.png`).
+- **Divider drag.** The handle was located by its `ns-resize` cursor, then dragged 150 px upward with `mouse_event`. The split moved from 60 % to about 45 % and stayed put after the button was released (`docs\evidence\1.1.0\divider-before.png`, `divider-after.png`). Dragging is clamped to 18–85 %, and double-clicking the handle restored the 60/40 split (`docs\evidence\1.1.0\divider-reset.png`).
+- **Narrow window.** At 1100×760 with the Details panel open, the table drops Allocated, Items, Modified, Category and Risk, keeping Name (and Size when it fits) readable; the treemap legend stays on one line and the status bar remains visible (`docs\evidence\1.1.0\browse-narrow-folder.png`, `browse-narrow-largest.png`).
+- **Dark theme and empty state** were recaptured; the theme toggle was switched on and back off, leaving the saved setting unchanged (`docs\screenshots\ui-dark.png`, `docs\screenshots\ui-empty.png`).
+
+### Installer
+
+- `release\SmartDisk-Setup.exe` was compiled with Inno Setup 6.7.3 from `installer\smartdisk.iss` for version 1.1.0 (8,803,250 bytes); the release executable is 22,907,904 bytes with version resource 1.1.0.0. `release\checksums.txt` was regenerated for both binaries.
+- Silent per-user installation (`/SILENT /NORESTART`) exited 0 and installed `SmartDisk.exe` (version 1.1.0.0) with the documentation under `%LOCALAPPDATA%\Programs\SmartDisk`.
+- The installed executable produced a responsive, titled main window 889 ms after launch with the software renderer.
+- Silent uninstallation exited 0, removed the application directory, and preserved `%APPDATA%\SmartDisk\smartdisk.db` as designed.
 
 ## 1.0.3 re-verification
 
